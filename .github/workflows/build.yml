@@ -1,0 +1,57 @@
+name: Build APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["**"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      # Optional voices are downloaded from this repo's releases (the repo must be public).
+      VOICE_BASE_URL: https://github.com/${{ github.repository }}/releases/download/voices-v1
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Fetch and shrink voices and native libraries
+        run: |
+          pip install onnxruntime onnx numpy sherpa-onnx==1.12.40
+          python scripts/fetch_assets.py --verify
+
+      - name: Accept Android licences
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build
+        run: gradle :app:assembleRelease --no-daemon
+
+      - name: Show APK sizes
+        run: ls -la app/build/outputs/apk/release/*.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PageVoice-apk
+          path: app/build/outputs/apk/release/*.apk
+
+      - name: Publish optional voice packs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view voices-v1 >/dev/null 2>&1 || gh release create voices-v1 --title "Voice packs" --notes "Optional voices downloaded by the app."
+          gh release upload voices-v1 dist/voices/*.zip --clobber
